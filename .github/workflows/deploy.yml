@@ -8,9 +8,72 @@ on:
     branches:
       - main
   workflow_dispatch:
+  schedule:
+    # 每天 UTC 00:00（北京时间 08:00）检查上游字典文件是否更新
+    - cron: '0 0 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  check-upstream:
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.decide.outputs.should_build }}
+      fingerprint: ${{ steps.upstream.outputs.fingerprint }}
+      cache_hit: ${{ steps.cache-check.outputs.cache-hit }}
+    steps:
+      - name: Fetch Upstream Dictionary Blob SHAs
+        id: upstream
+        if: github.event_name != 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          resp=$(curl -fsSL \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/Qwert-ly/xtext/contents/docs?ref=main")
+
+          base_sha=$(printf '%s' "$resp" | jq -r '.[] | select(.name == "base.json.gz") | .sha // empty')
+          extra_sha=$(printf '%s' "$resp" | jq -r '.[] | select(.name == "extra.json.gz") | .sha // empty')
+
+          if [ -z "$base_sha" ] || [ -z "$extra_sha" ]; then
+            echo "::error::Failed to resolve upstream blob SHAs for base.json.gz / extra.json.gz"
+            exit 1
+          fi
+
+          fingerprint="${base_sha}-${extra_sha}"
+          echo "fingerprint=${fingerprint}" >> "$GITHUB_OUTPUT"
+          echo "Upstream dictionary fingerprint: ${fingerprint}"
+
+      - name: Check Cached Upstream Fingerprint
+        id: cache-check
+        if: github.event_name != 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: .upstream-dict-fingerprint
+          key: upstream-dict-${{ steps.upstream.outputs.fingerprint }}
+
+      - name: Decide Whether to Build
+        id: decide
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "${{ steps.cache-check.outputs.cache-hit }}" = "true" ]; then
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            echo "Upstream dictionary unchanged; skipping build."
+          else
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo "Proceeding with build."
+          fi
+
   build-and-deploy:
+    needs: check-upstream
+    if: needs.check-upstream.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Source Code
@@ -69,3 +132,16 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy dist --project-name=xtext-next --commit-dirty=true
+
+      # 8. 部署成功后将当前上游字典指纹写入 Cache，供后续定时检查比对
+      - name: Write Upstream Fingerprint Marker
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.check-upstream.outputs.fingerprint != '' && needs.check-upstream.outputs.cache_hit != 'true'
+        run: printf '%s\n' '${{ needs.check-upstream.outputs.fingerprint }}' > .upstream-dict-fingerprint
+
+      - name: Save Upstream Fingerprint to Cache
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.check-upstream.outputs.fingerprint != '' && needs.check-upstream.outputs.cache_hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: .upstream-dict-fingerprint
+          key: upstream-dict-${{ needs.check-upstream.outputs.fingerprint }}
