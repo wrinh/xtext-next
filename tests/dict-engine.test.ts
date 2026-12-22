@@ -2,8 +2,9 @@ import { describe, expect, test, beforeAll } from 'bun:test';
 import { gunzipSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
 import { DictEngine, safeRegex, CJK_RE, BATCH_MAX_LENGTH, type DictItem } from '../src/core/dict-engine';
+import { unpackBaseData } from '../src/core/dict-unpack';
 
-const base: DictItem[] = JSON.parse(gunzipSync(readFileSync('src/assets/base.json.gz')).toString());
+const base: DictItem[] = unpackBaseData(JSON.parse(gunzipSync(readFileSync('src/assets/base.json.gz')).toString()));
 const extra: DictItem[] = JSON.parse(gunzipSync(readFileSync('src/assets/extra.json.gz')).toString());
 
 const engine = new DictEngine();
@@ -18,6 +19,15 @@ describe('数据契约', () => {
   test('base/extra 条目数一致（上游会增补条目，勿硬编码条数）', () => {
     expect(base.length).toBe(extra.length);
     expect(base.length).toBeGreaterThan(10000); // 防灾难性上游变更的兜底
+  });
+
+  test('解包紧凑格式支持扩展区码点并推导拼音/谐声域', () => {
+    const unpacked = unpackBaseData([['lˤuʔ', '道𨼊'], ['', '𪏘']]);
+    expect(unpacked).toEqual([
+      { z: '道', y: 'lˤuʔ', p: "l'uq", a: 'LU' },
+      { z: '𨼊', y: 'lˤuʔ', p: "l'uq", a: 'LU' },
+      { z: '𪏘' },
+    ]);
   });
 });
 

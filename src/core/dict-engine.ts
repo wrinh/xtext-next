@@ -1,6 +1,6 @@
 /**
  * PBOC 字典核心引擎 —— 与原仓库 docs/script.js 行为严格一致
- * 数据契约：base.json.gz → {z,y,p,a,s,q}[]；extra.json.gz → {c,m,d,e,n,...}[]
+ * 数据契约：base.json.gz → [y, chars][]（兼容旧格式 {z,y,p,a,s,q}[]）；extra.json.gz → {m,s,q,d,n,...}[]
  * 索引：zIndex / pinyinIndex / phoneticIndex / domainExactIndex / initialExactIndex / meaningIndex
  */
 
