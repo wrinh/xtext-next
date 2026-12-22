@@ -11,11 +11,9 @@
  */
 import { gunzipSync } from 'node:zlib';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { unpackBaseData, type RawExtra } from '../src/core/dict-unpack';
 
-interface RawBase { z?: string; y?: string; p?: string; a?: string; s?: number; q?: number }
-interface RawExtra { c?: string; m?: string; d?: [string, string[]]; e?: string; n?: string }
-
-const base = JSON.parse(gunzipSync(readFileSync('src/assets/base.json.gz')).toString()) as RawBase[];
+const base = unpackBaseData(JSON.parse(gunzipSync(readFileSync('src/assets/base.json.gz')).toString()));
 const extra = JSON.parse(gunzipSync(readFileSync('src/assets/extra.json.gz')).toString()) as RawExtra[];
 
 if (base.length !== extra.length) throw new Error(`条目数不一致: ${base.length} vs ${extra.length}`);
@@ -67,7 +65,7 @@ const recs: Rec[] = base.map((b, i) => {
     c: x.c, m: x.m,
     e: x.e, n: x.n,
     d: encodeMeanings(x.d),
-    s: b.s === 1, q: b.q === 1,
+    s: (x.s ?? b.s) === 1, q: (x.q ?? b.q) === 1,
   };
 });
 

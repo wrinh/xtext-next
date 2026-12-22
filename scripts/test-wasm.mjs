@@ -25,7 +25,10 @@ console.log('get_json sample:', ex.get_json(9193).slice(0, 150));
 
 // ── 释义倒排索引正确性:以 JSON 源暴力扫描为基准逐条比对 ─────────────
 // 复现 encode-dict.ts 的排序与 d 编码,得到"排序后记录 ID → d/e/n"基准。
-const base = JSON.parse(gunzipSync(fs.readFileSync('src/assets/base.json.gz')).toString());
+const rawBase = JSON.parse(gunzipSync(fs.readFileSync('src/assets/base.json.gz')).toString());
+const base = Array.isArray(rawBase[0])
+  ? rawBase.flatMap(([y, chars]) => Array.from(chars, z => ({ z, y })))
+  : rawBase;
 const extra = JSON.parse(gunzipSync(fs.readFileSync('src/assets/extra.json.gz')).toString());
 
 const encodeMeanings = d => (!d || !d[1] || !d[1].length) ? undefined : [d[0] ?? '', ...d[1]].join('\n');

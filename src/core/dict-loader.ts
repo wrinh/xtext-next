@@ -4,6 +4,7 @@
  * - gzip 流式解压 + 加载进度回调
  */
 import { DICT_URLS, type DictItem } from './dict-engine';
+import { unpackBaseData } from './dict-unpack';
 
 const DICT_CACHE = 'pboc-dict-v1';
 const supportsGzipStreams = 'DecompressionStream' in window;
@@ -22,7 +23,7 @@ export function responseBodyIsAlreadyDecoded(response: Response): boolean {
 async function streamAndParseJson(
   response: Response,
   progressCallback?: (loaded: number, total: number) => void,
-  { compressed = false } = {},
+  { compressed = false, isBase = false } = {},
 ): Promise<DictItem[]> {
   const contentLength = response.headers.get('content-length');
   const total = contentLength ? parseInt(contentLength, 10) : 0;
@@ -44,7 +45,8 @@ async function streamAndParseJson(
   if (compressed) {
     stream = stream.pipeThrough(new DecompressionStream('gzip') as unknown as ReadableWritablePair);
   }
-  return JSON.parse(await new Response(stream).text());
+  const parsed = JSON.parse(await new Response(stream).text());
+  return isBase ? unpackBaseData(parsed) : parsed;
 }
 
 function responseUpdatedAt(response: Response): number | null {
@@ -72,7 +74,7 @@ export async function fetchGzJson(url: string, progressCallback?: (loaded: numbe
     const resp = await fetch(url, { cache: 'no-cache' });
     if (!resp.ok) throw new Error(`請求${url}失敗`);
     const respForCache = 'caches' in window ? resp.clone() : null;
-    const data = await streamAndParseJson(resp, progressCallback, { compressed: !responseBodyIsAlreadyDecoded(resp) });
+    const data = await streamAndParseJson(resp, progressCallback, { compressed: !responseBodyIsAlreadyDecoded(resp), isBase: url === DICT_URLS[0] });
     if (respForCache) {
       const cache = await caches.open(DICT_CACHE);
       await cache.put(url, respForCache);
@@ -84,7 +86,7 @@ export async function fetchGzJson(url: string, progressCallback?: (loaded: numbe
   const cache = await caches.open(DICT_CACHE);
   const cachedResp = await cache.match(url);
   if (cachedResp) {
-    const data = await streamAndParseJson(cachedResp.clone(), progressCallback, { compressed: !responseBodyIsAlreadyDecoded(cachedResp) });
+    const data = await streamAndParseJson(cachedResp.clone(), progressCallback, { compressed: !responseBodyIsAlreadyDecoded(cachedResp), isBase: url === DICT_URLS[0] });
     return { data, fromCache: true, updatedAt: responseUpdatedAt(cachedResp) };
   }
   return fetchFromNetwork();
@@ -128,7 +130,7 @@ export async function checkDictionaryCacheRefresh(onUpdate: () => void): Promise
   const [nextBase, nextExtra] = await Promise.all(
     DICT_URLS.map(url => {
       const r = nextResponses.get(url)!.clone();
-      return streamAndParseJson(r, undefined, { compressed: !responseBodyIsAlreadyDecoded(r) });
+      return streamAndParseJson(r, undefined, { compressed: !responseBodyIsAlreadyDecoded(r), isBase: url === DICT_URLS[0] });
     }),
   );
   if (!Array.isArray(nextBase) || !Array.isArray(nextExtra) || nextBase.length !== nextExtra.length) {
